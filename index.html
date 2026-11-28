@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Flowers</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; margin: 0; overflow: hidden;
+    background: #000; color: #fff;
+  }
+  body { display: grid; place-items: center; }
+  canvas {
+    display: block;
+    max-width: 100vw;
+    max-height: 100vh;
+    image-rendering: auto;
+  }
+  video { display: none; }
+</style>
+</head>
+<body>
+<video id="source" src="flowers.mp4.mp4" muted playsinline preload="auto"></video>
+<canvas id="ascii" aria-label="Animated flower ASCII art"></canvas>
+<script>
+(() => {
+  "use strict";
+
+  // These match the character ramp and color palette in the Python version.
+  const CHARS = ".:-+#$@";
+  const PALETTE = {
+    pink_light: "#ff99cc",
+    pink_mid:   "#E60B00",
+    pink_dark:  "#248f3d",
+    green_light:"#66e07a",
+    green_dark: "#248f3d",
+    white:      "#f2f2f2"
+  };
+
+  const video = document.getElementById("source");
+  const canvas = document.getElementById("ascii");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const sample = document.createElement("canvas");
+  const sampleCtx = sample.getContext("2d", { willReadFrequently: true });
+
+  let columns = 100, rows = 100, charW = 6, charH = 12, fontSize = 10;
+  let timer = null;
+
+  function classifyColor(r, g, b, brightness) {
+    if (brightness < 25) return null;
+    if (g > r * 1.15 && g > b * 1.15) {
+      return brightness > 110 ? "green_light" : "green_dark";
+    }
+    if (r > g * 1.15) {
+      if (brightness > 180) return "pink_light";
+      if (brightness > 100) return "pink_mid";
+      return "pink_dark";
+    }
+    return brightness > 160 ? "white" : "pink_mid";
+  }
+
+  function layout() {
+    // Match the Python program's Consolas-like character grid while fitting the screen.
+    fontSize = Math.max(5, Math.min(10, window.innerWidth / 150));
+    ctx.font = `${fontSize}px Consolas, "Courier New", monospace`;
+    charW = Math.max(1, ctx.measureText("M").width);
+    charH = fontSize * 1.2;
+
+    const videoW = video.videoWidth || 442;
+    const videoH = video.videoHeight || 394;
+    const aspect = videoH / videoW;
+
+    const maxCols = Math.max(10, Math.floor(window.innerWidth / charW));
+    const maxRows = Math.max(10, Math.floor(window.innerHeight / charH));
+
+    columns = maxCols;
+    rows = Math.floor(columns * aspect * (charW / charH));
+    if (rows > maxRows) {
+      rows = maxRows;
+      columns = Math.max(10, Math.floor(rows / aspect * (charH / charW)));
+    }
+
+    canvas.width = Math.ceil(columns * charW);
+    canvas.height = Math.ceil(rows * charH);
+    canvas.style.width = `${canvas.width}px`;
+    canvas.style.height = `${canvas.height}px`;
+
+    ctx.font = `${fontSize}px Consolas, "Courier New", monospace`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+
+    sample.width = columns;
+    sample.height = rows;
+  }
+
+  function drawFrame() {
+    if (!video.videoWidth || video.readyState < 2) return;
+
+    sampleCtx.drawImage(video, 0, 0, columns, rows);
+    const pixels = sampleCtx.getImageData(0, 0, columns, rows).data;
+
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const i = (y * columns + x) * 4;
+        const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+        // Same grayscale weighting used by OpenCV's standard BGR-to-gray conversion.
+        const brightness = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        const layer = classifyColor(r, g, b, brightness);
+        if (!layer) continue;
+
+        const charIndex = Math.min(CHARS.length - 1,
+          Math.floor(brightness / 256 * CHARS.length));
+        ctx.fillStyle = PALETTE[layer];
+        ctx.fillText(CHARS[charIndex], x * charW, y * charH);
+      }
+    }
+  }
+
+  function start() {
+    layout();
+    video.loop = true;
+    video.muted = true;
+    // Python reads one frame every 110 ms, independently of the MP4's stored FPS.
+    const sourceFps = 2.857142857;
+    video.playbackRate = (1000 / 110) / sourceFps;
+    video.play().catch(() => {
+      // Some browsers require a user gesture; muted autoplay is normally permitted.
+    });
+    if (timer) clearInterval(timer);
+    timer = setInterval(drawFrame, 110);
+    drawFrame();
+  }
+
+  video.addEventListener("loadedmetadata", start, { once: true });
+  video.addEventListener("seeked", drawFrame);
+  window.addEventListener("resize", () => {
+    layout();
+    drawFrame();
+  });
+  video.load();
+})();
+</script>
+</body>
+</html>
